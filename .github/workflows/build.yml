@@ -64,7 +64,28 @@ jobs:
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: generate data
-        run: ./gradlew :${{ matrix.node }}:runDatagen
+        shell: bash
+        env:
+          MINECRAFT_NODE: ${{ matrix.node }}
+        run: |
+          datagen_task=":${MINECRAFT_NODE}:runDatagen"
+          log_file=$(mktemp)
+          trap 'rm -f "$log_file"' EXIT
+
+          if ./gradlew "$datagen_task" --console=plain --stacktrace 2>&1 | tee "$log_file"; then
+            exit 0
+          else
+            datagen_status=$?
+          fi
+
+          if ! grep -Fq "Execution failed for task ':${MINECRAFT_NODE}:downloadAssets'" "$log_file" ||
+             ! grep -Fq 'net.fabricmc.loom.util.download.DownloadException: Failed to download' "$log_file"; then
+            exit "$datagen_status"
+          fi
+
+          echo '::warning::Minecraft asset download failed. Retrying datagen in 20 seconds.'
+          sleep 20
+          ./gradlew "$datagen_task" --console=plain --stacktrace
       - name: build
         run: ./gradlew :${{ matrix.node }}:build
       - name: test production server
